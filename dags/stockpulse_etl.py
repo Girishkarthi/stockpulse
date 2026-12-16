@@ -1,16 +1,18 @@
 from datetime import datetime, timedelta
+import os
+import subprocess
 import pendulum
 import yfinance as yf
 from airflow.decorators import dag, task
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.snowflake.hooks.snowflake import SnowflakeHook
 
-# Use Asia/Kolkata timezone for IST market close (3:30 PM IST -> run at 4:00 PM IST)
 local_tz = pendulum.timezone("Asia/Kolkata")
 
 TICKERS = ["RELIANCE.NS", "TCS.NS", "INFY.NS", "HDFCBANK.NS"]
 TARGET_TABLE = "STOCK_DAILY_PRICES"
 STAGE_TABLE = "STG_STOCK_DAILY_PRICES"
+DBT_PROJECT_DIR = "/opt/airflow/stockpulse_dbt"
 
 default_args = {
     "owner": "girish",
@@ -22,9 +24,9 @@ default_args = {
     dag_id="stockpulse_etl",
     default_args=default_args,
     start_date=datetime(2026, 12, 1, tzinfo=local_tz),
-    schedule="0 16 * * 1-5",  # 4:00 PM IST Mon-Fri (after NSE/BSE close)
+    schedule="0 16 * * 1-5",
     catchup=False,
-    tags=["stockpulse", "yfinance", "snowflake"],
+    tags=["stockpulse", "yfinance", "snowflake", "dbt"],
 )
 def stockpulse_etl_pipeline():
 
@@ -106,6 +108,47 @@ def stockpulse_etl_pipeline():
         """,
     )
 
-    create_tables >> extract_and_stage_prices() >> merge_to_target
+    @task
+    def run_dbt_models_and_tests():
+        hook = SnowflakeHook(snowflake_conn_id="snowflake_default")
+        conn = hook.get_connection("snowflake_default")
+        extra = conn.extra_dejson
+
+        # Write a temporary profiles.yml inside /tmp so secrets stay out of Git
+        profile_yml = f"""
+stockpulse:
+  target: dev
+  outputs:
+    dev:
+      type: snowflake
+      account: "{extra.get('account', '')}"
+      user: "{conn.login}"
+      password: "{conn.password}"
+      role: "{extra.get('role', '')}"
+      database: "{extra.get('database', '')}"
+      warehouse: "{extra.get('warehouse', '')}"
+      schema: "{conn.schema or 'PUBLIC'}"
+      threads: 4
+"""
+        with open("/tmp/profiles.yml", "w") as f:
+            f.write(profile_yml)
+
+        env = os.environ.copy()
+        env["DBT_PROFILES_DIR"] = "/tmp"
+
+        for cmd in [["dbt", "run"], ["dbt", "test"]]:
+            result = subprocess.run(
+                cmd,
+                cwd=DBT_PROJECT_DIR,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            print(result.stdout)
+            if result.returncode != 0:
+                print(result.stderr)
+                raise RuntimeError(f"{' '.join(cmd)} failed:\n{result.stderr}")
+
+    create_tables >> extract_and_stage_prices() >> merge_to_target >> run_dbt_models_and_tests()
 
 stockpulse_etl_pipeline()

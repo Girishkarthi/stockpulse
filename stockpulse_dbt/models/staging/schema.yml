@@ -1,0 +1,27 @@
+version: 2
+
+sources:
+  - name: raw_stockpulse
+    schema: "{{ target.schema }}"
+    tables:
+      - name: STOCK_DAILY_PRICES
+
+models:
+  - name: stg_stock_prices
+    columns:
+      - name: ticker
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['RELIANCE.NS', 'TCS.NS', 'INFY.NS', 'HDFCBANK.NS']
+      - name: trade_date
+        tests:
+          - not_null
+      - name: close_price
+        tests:
+          - not_null
+
+  - name: mart_stock_performance
+    tests:
+      - unique:
+          column_name: "ticker || '-' || trade_date"

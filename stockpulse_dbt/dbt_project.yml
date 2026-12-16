@@ -1,0 +1,15 @@
+name: 'stockpulse_dbt'
+version: '1.0.0'
+config-version: 2
+
+profile: 'stockpulse'
+
+model-paths: ["models"]
+test-paths: ["tests"]
+
+models:
+  stockpulse_dbt:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
