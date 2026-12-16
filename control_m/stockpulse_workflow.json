@@ -1,0 +1,41 @@
+{
+  "STOCKPULSE_DAILY_FLOW": {
+    "Type": "Folder",
+    "ControlmServer": "PROD_CTM",
+    "OrderMethod": "Automatic",
+    "When": {
+      "Schedule": "EveryDay",
+      "DaysKeepActive": "1",
+      "FromTime": "1600",
+      "WeekDays": ["MON", "TUE", "WED", "THU", "FRI"]
+    },
+    "JOB_1_EXTRACT_AND_LOAD_SNOWFLAKE": {
+      "Type": "Job:Command",
+      "Command": "python /opt/airflow/scripts/extract_and_load.py",
+      "RunAs": "etl_svc",
+      "RerunLimit": { "Units": "Minutes", "Every": "5", "Max": "2" },
+      "eventsToAdd": {
+        "Events": [{ "Event": "STOCKPULSE_RAW_LOADED" }]
+      }
+    },
+    "JOB_2_DBT_RUN_AND_VALIDATE": {
+      "Type": "Job:Command",
+      "Command": "dbt run --project-dir /opt/airflow/stockpulse_dbt && dbt test --project-dir /opt/airflow/stockpulse_dbt",
+      "RunAs": "etl_svc",
+      "eventsToWaitFor": {
+        "Events": [{ "Event": "STOCKPULSE_RAW_LOADED" }]
+      },
+      "eventsToAdd": {
+        "Events": [{ "Event": "STOCKPULSE_MARTS_VALIDATED" }]
+      }
+    },
+    "JOB_3_GENERATE_EXEC_PPTX": {
+      "Type": "Job:Command",
+      "Command": "python /opt/airflow/reporting/generate_deck.py",
+      "RunAs": "etl_svc",
+      "eventsToWaitFor": {
+        "Events": [{ "Event": "STOCKPULSE_MARTS_VALIDATED" }]
+      }
+    }
+  }
+}
