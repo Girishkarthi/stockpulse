@@ -27,7 +27,7 @@ default_args = {
     schedule="0 16 * * 1-5",
     catchup=False,
     max_active_runs=1,
-    tags=["stockpulse", "yfinance", "snowflake", "dbt"],
+    tags=["stockpulse", "yfinance", "snowflake", "dbt", "cortex-ai"],
 )
 def stockpulse_etl_pipeline():
 
@@ -115,7 +115,6 @@ def stockpulse_etl_pipeline():
         conn = hook.get_connection("snowflake_default")
         extra = conn.extra_dejson
 
-        # Write a temporary profiles.yml inside /tmp so secrets stay out of Git
         profile_yml = f"""
 stockpulse:
   target: dev
@@ -128,7 +127,7 @@ stockpulse:
       role: "{extra.get('role', '')}"
       database: "{extra.get('database', '')}"
       warehouse: "{extra.get('warehouse', '')}"
-      schema: "{conn.schema or 'PUBLIC'}"
+      schema: "{conn.schema or 'STOCK_ANALYTICS'}"
       threads: 4
 """
         with open("/tmp/profiles.yml", "w") as f:
@@ -150,6 +149,60 @@ stockpulse:
                 print(result.stderr)
                 raise RuntimeError(f"{' '.join(cmd)} failed:\n{result.stderr}")
 
-    create_tables >> extract_and_stage_prices() >> merge_to_target >> run_dbt_models_and_tests()
+    @task
+    def ingest_and_merge_news():
+        news_rows = []
+        for symbol in TICKERS:
+            articles = yf.Ticker(symbol).news or []
+            for item in articles[:5]:
+                content = item.get("content", item)
+                news_id = str(content.get("id") or item.get("uuid") or f"{symbol}_{content.get('title', '')[:40]}")
+                title = str(content.get("title") or "")
+                summary = str(content.get("summary") or content.get("description") or title)
+                publisher = str((content.get("provider") or {}).get("displayName") or item.get("publisher") or "Yahoo Finance")
+                pub_date = str(content.get("pubDate") or datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"))[:19].replace("T", " ")
+                if title:
+                    news_rows.append((news_id, symbol, pub_date, publisher, title[:1000], f"{title}. {summary}"[:5000]))
+
+        if not news_rows:
+            return 0
+
+        hook = SnowflakeHook(snowflake_conn_id="snowflake_default")
+        conn = hook.get_conn()
+        cur = conn.cursor()
+        try:
+            cur.execute("CREATE TABLE IF NOT EXISTS STOCK_NEWS (NEWS_ID VARCHAR(100) PRIMARY KEY, TICKER VARCHAR(20), PUBLISHED_AT TIMESTAMP_NTZ, PUBLISHER VARCHAR(200), HEADLINE VARCHAR(1000), ARTICLE_TEXT VARCHAR(5000), LOADED_AT TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP());")
+            cur.execute("CREATE OR REPLACE TRANSIENT TABLE STG_STOCK_NEWS LIKE STOCK_NEWS;")
+            cur.executemany(
+                "INSERT INTO STG_STOCK_NEWS (NEWS_ID, TICKER, PUBLISHED_AT, PUBLISHER, HEADLINE, ARTICLE_TEXT) VALUES (%s, %s, TRY_TO_TIMESTAMP_NTZ(%s), %s, %s, %s)",
+                news_rows,
+            )
+            cur.execute("""
+                MERGE INTO STOCK_NEWS AS tgt
+                USING STG_STOCK_NEWS AS src
+                ON tgt.NEWS_ID = src.NEWS_ID
+                WHEN NOT MATCHED THEN INSERT (NEWS_ID, TICKER, PUBLISHED_AT, PUBLISHER, HEADLINE, ARTICLE_TEXT)
+                VALUES (src.NEWS_ID, src.TICKER, src.PUBLISHED_AT, src.PUBLISHER, src.HEADLINE, src.ARTICLE_TEXT);
+            """)
+            conn.commit()
+        finally:
+            cur.close()
+            conn.close()
+        return len(news_rows)
+
+    verify_cortex_news_udf = SQLExecuteQueryOperator(
+        task_id="verify_cortex_news_udf",
+        conn_id="snowflake_default",
+        sql="SELECT STOCKPULSE_DB.STOCK_ANALYTICS.GET_RECENT_STOCK_NEWS('INFY.NS');",
+    )
+
+    (
+        create_tables
+        >> extract_and_stage_prices()
+        >> merge_to_target
+        >> run_dbt_models_and_tests()
+        >> ingest_and_merge_news()
+        >> verify_cortex_news_udf
+    )
 
 stockpulse_etl_pipeline()
