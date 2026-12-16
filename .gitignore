@@ -1,0 +1,23 @@
+# Python & Virtual Environments
+venv/
+__pycache__/
+*.py[cod]
+
+# Airflow runtime files & logs
+logs/
+*.pid
+*.err
+*.log
+simple_auth_manager_passwords.json.generated
+airflow.db
+
+# dbt artifacts & local profiles (contains Snowflake passwords!)
+stockpulse_dbt/target/
+stockpulse_dbt/dbt_packages/
+stockpulse_dbt/logs/
+profiles.yml
+
+# Generated outputs & OS files
+output/*.pptx
+output/*.csv
+.DS_Store

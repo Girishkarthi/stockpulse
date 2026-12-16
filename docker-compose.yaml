@@ -1,0 +1,11 @@
+services:
+  airflow:
+    image: apache/airflow:latest
+    container_name: stockpulse_airflow
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+    command: standalone
