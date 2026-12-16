@@ -6,6 +6,8 @@ services:
       - "8080:8080"
     volumes:
       - ./dags:/opt/airflow/dags
+      - ./stockpulse_dbt:/opt/airflow/stockpulse_dbt
     environment:
       - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - _PIP_ADDITIONAL_REQUIREMENTS=yfinance dbt-snowflake
     command: standalone
