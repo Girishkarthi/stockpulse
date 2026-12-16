@@ -26,6 +26,7 @@ default_args = {
     start_date=datetime(2026, 12, 1, tzinfo=local_tz),
     schedule="0 16 * * 1-5",
     catchup=False,
+    max_active_runs=1,
     tags=["stockpulse", "yfinance", "snowflake", "dbt"],
 )
 def stockpulse_etl_pipeline():
