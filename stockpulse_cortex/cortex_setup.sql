@@ -1,0 +1,41 @@
+USE DATABASE STOCKPULSE_DB;
+USE SCHEMA STOCK_ANALYTICS;
+USE WAREHOUSE COMPUTE_WH;
+
+-- 1. Unstructured Market News Table
+CREATE TABLE IF NOT EXISTS STOCK_NEWS (
+    NEWS_ID VARCHAR(100) PRIMARY KEY,
+    TICKER VARCHAR(20),
+    PUBLISHED_AT TIMESTAMP_NTZ,
+    PUBLISHER VARCHAR(200),
+    HEADLINE VARCHAR(1000),
+    ARTICLE_TEXT VARCHAR(5000),
+    LOADED_AT TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
+);
+
+-- 2. Semantic View for Cortex Analyst (Text-to-SQL)
+CREATE OR REPLACE SEMANTIC VIEW STOCK_PERFORMANCE_SV
+  TABLES (
+    perf AS STOCKPULSE_DB.STOCK_ANALYTICS.MART_STOCK_PERFORMANCE
+      PRIMARY KEY (TICKER, TRADE_DATE)
+      COMMENT = 'Daily NSE stock prices, returns, and moving averages'
+  )
+  DIMENSIONS (
+    perf.ticker AS perf.TICKER WITH SYNONYMS = ('stock', 'symbol', 'company'),
+    perf.trade_date AS perf.TRADE_DATE WITH SYNONYMS = ('date', 'trading day')
+  )
+  METRICS (
+    perf.latest_close AS AVG(perf.CLOSE_PRICE),
+    perf.avg_daily_return AS AVG(perf.DAILY_RETURN_PCT),
+    perf.sma_5_day AS AVG(perf.SMA_5D),
+    perf.sma_20_day AS AVG(perf.SMA_20D),
+    perf.total_volume AS SUM(perf.VOLUME)
+  );
+
+-- 3. SQL News Retrieval UDF for Conversational Analytics
+CREATE OR REPLACE FUNCTION GET_RECENT_STOCK_NEWS(TARGET_TICKER VARCHAR)
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+\[ SELECT COALESCE( LISTAGG( '[' \vert{}\vert{} TO_VARCHAR(PUBLISHED_AT, 'YYYY-MM-DD') \vert{}\vert{} '] ' \vert{}\vert{} HEADLINE \vert{}\vert{} ': ' \vert{}\vert{} ARTICLE_TEXT, '\n' ) WITHIN GROUP (ORDER BY PUBLISHED_AT DESC), 'No recent news articles found for this ticker.' ) FROM ( SELECT PUBLISHED_AT, HEADLINE, ARTICLE_TEXT FROM STOCKPULSE_DB.STOCK_ANALYTICS.STOCK_NEWS WHERE UPPER(TICKER) = UPPER(TARGET_TICKER) ORDER BY PUBLISHED_AT DESC LIMIT 5 ) \]
+;

@@ -1,12 +1,29 @@
-# StockPulse — End-to-End Market Data Engineering Pipeline
+# StockPulse — End-to-End Data Engineering, Snowflake Cortex AI & GenAI Analytics
 
-An automated, zero-cost market data pipeline ingesting daily NSE stock prices (`yfinance`), loading into **Snowflake**, transforming & validating with **dbt Core**, orchestrating via **Apache Airflow** (with **BMC Control-M** workflow definitions), and generating executive **PowerPoint (`.pptx`)** decks.
+An automated market data engineering and GenAI analytics platform that ingests daily NSE equity prices and live market news (`yfinance`), loads them idempotently into **Snowflake**, transforms and validates metrics via **dbt Core**, orchestrates a 6-task workflow via **Apache Airflow 3** (with **BMC Control-M** enterprise job definitions), and delivers insights across **Snowflake Cortex Analyst & Streamlit**, **Power BI**, **Tableau Public**, and automated **PowerPoint (`.pptx`)** decks.
+
+---
 
 ## Architecture
-`yfinance API` ➔ `Apache Airflow (Docker/WSL)` ➔ `Snowflake (RAW Staging & Merge)` ➔ `dbt Core (Staging, Marts & Data Quality Tests)` ➔ `PowerPoint (.pptx) / BI Reporting`
 
-## Key Highlights
-- **Idempotent Snowflake Ingestion:** Stage + `MERGE` upsert strategy prevents duplicate records across reruns.
-- **dbt Core Transformations & QA:** Builds `STG_STOCK_PRICES` (with `QUALIFY ROW_NUMBER()` deduplication) and `MART_STOCK_PERFORMANCE` (daily % returns, 5-day & 20-day moving averages) guarded by 6 automated schema and custom OHLC tests.
-- **Enterprise Orchestration:** Scheduled Mon–Fri at 16:00 IST post-market close (`max_active_runs=1`), paired with a Control-M Automation API JSON workflow (`control_m/stockpulse_workflow.json`).
-- **Automated Reporting:** Queries validated Snowflake marts to generate formatted PowerPoint slide decks (`reporting/generate_deck.py`).
+```text
+[yfinance API (OHLCV Prices + Market News)]
+        │
+        ▼  (Automated Mon–Fri @ 16:00 IST via Apache Airflow 3)
+[Snowflake Staging & Atomic MERGE Upserts (STOCKPULSE_DB)]
+        │
+        ▼  (dbt run & dbt test — 6 Automated Data Quality Gates)
+[Analytics Marts (STOCK_ANALYTICS.MART_STOCK_PERFORMANCE & STOCK_NEWS)]
+        │
+        ├──► [Snowflake Cortex Analyst (Semantic View) + Streamlit AI Chat]
+        ├──► [Power BI Desktop (.pbix) & Tableau Public Web Dashboard]
+        └──► [Automated Executive PowerPoint Deck (python-pptx)]
+```
+
+---
+
+## Key Engineering & GenAI Highlights
+- **6-Task Automated Airflow 3 Pipeline:** Scheduled post-market close (`16:00 IST`, `max_active_runs=1`) to extract prices, merge into Snowflake, run dbt models/tests, ingest live market news, and verify GenAI retrieval UDFs.
+- **Snowflake & dbt Core Modeling:** Uses transient staging tables, atomic `MERGE` upserts, `QUALIFY ROW_NUMBER()` deduplication, and SQL window functions (`LAG`, 5D/20D rolling averages) validated by 6 automated schema and custom OHLC tests.
+- **Snowflake Cortex AI & GenAI Exploration:** Configured a governed **Semantic View (`STOCK_PERFORMANCE_SV`)** for natural-language Text-to-SQL via **Cortex Analyst**, evaluated `AI_COMPLETE` / Cortex Agents, and deployed a **Streamlit in Snowflake** conversational analytics app (`stockpulse_cortex/streamlit_app.py`) combining dbt marts with live news UDFs.
+- **Enterprise Orchestration & Multi-Channel BI:** Includes BMC Control-M Automation API JSON workflows (`control_m/stockpulse_workflow.json`), Power BI Desktop dashboards, Tableau Public visualizations, and automated `.pptx` executive reporting.
